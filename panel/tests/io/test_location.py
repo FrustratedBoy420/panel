@@ -255,6 +255,52 @@ def test_location_sync_to_dataframe_with_initial_value(location, dataframe):
     location.sync(p)
     pd.testing.assert_frame_equal(p.dataframe, dataframe)
 
+class GenericValue(param.Parameterized):
+
+    value = param.Parameter(default=None)
+
+def test_location_sync_from_dataframe_in_generic_parameter(location, dataframe):
+    p = GenericValue(value=dataframe)
+    location.sync(p, ["value"])
+    assert location.search == "?value=%5B%7B%22x%22%3A+1%7D%5D"
+
+def test_location_sync_dataframe_change_in_generic_parameter(location, dataframe):
+    p = GenericValue(value=dataframe)
+    location.sync(p, ["value"])
+    p.value = pd.DataFrame({"x": [2]})
+    assert location.search == "?value=%5B%7B%22x%22%3A+2%7D%5D"
+
+def test_location_sync_to_dataframe_in_generic_parameter(location, dataframe):
+    p = GenericValue(value=pd.DataFrame({"y": [2]}))
+    location.search = "?value=%5B%7B%22x%22%3A+1%7D%5D"
+    location.sync(p, ["value"])
+    pd.testing.assert_frame_equal(p.value, dataframe)
+
+def test_location_sync_to_generic_parameter_without_dataframe(location):
+    p = GenericValue(value=[0])
+    location.search = "?value=%5B%7B%22x%22%3A+1%7D%5D"
+    location.sync(p, ["value"])
+    assert p.value == [{"x": 1}]
+
+def test_location_sync_generic_parameter_does_not_load_path(location, tmp_path):
+    pd.DataFrame({"secret": [42]}).to_csv(tmp_path / 'data.csv', index=False)
+    original = pd.DataFrame({"x": [1]})
+    p = GenericValue(value=original)
+    location.search = '?' + urlparse.urlencode({'value': str(tmp_path / 'data.csv')})
+    location.sync(p, ["value"])
+    assert p.value is not original and p.value == str(tmp_path / 'data.csv')
+
+def test_location_sync_tabulator_value(location, dataframe):
+    from panel.widgets import Tabulator
+
+    table = Tabulator(dataframe)
+    location.sync(table, ["value"])
+    assert location.search == "?value=%5B%7B%22x%22%3A+1%7D%5D"
+
+    target = Tabulator(pd.DataFrame({"x": [0]}))
+    Location(search=location.search).sync(target, ["value"])
+    pd.testing.assert_frame_equal(target.value, dataframe)
+
 
 class _PickleMarker:
 

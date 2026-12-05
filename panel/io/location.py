@@ -12,7 +12,9 @@ import param
 from .._param import Margin
 from ..models.location import Location as _BkLocation
 from ..reactive import Syncable
-from ..util import edit_readonly, isIn as is_in, parse_query
+from ..util import (
+    edit_readonly, is_dataframe, isIn as is_in, parse_query,
+)
 from .cache import is_equal
 from .document import create_doc_if_none_exists
 from .proxy import normalize_root_path
@@ -88,6 +90,19 @@ def _deserialize(parameter: param.Parameter, value: t.Any) -> t.Any:
         # A None value is written to the URL as 'null'
         return None if value == 'null' else value
     return deserialize(value)
+
+def _serialize(parameter: param.Parameter, value: t.Any) -> str:
+    try:
+        value = parameter.serialize(value)
+    except Exception:
+        pass
+    if is_dataframe(value):
+        # A generic Parameter (e.g. Tabulator.value) returns a DataFrame
+        # unchanged, so encode it as records like param.DataFrame does
+        value = param.DataFrame.serialize(value)
+    if not isinstance(value, str):
+        value = json.dumps(value)
+    return value
 
 class Location(Syncable):
     """
@@ -266,6 +281,13 @@ class Location(Syncable):
                     v = _deserialize(p.param[pname], v)
                 except Exception:
                     pass
+                if isinstance(v, list) and is_dataframe(getattr(p, pname)):
+                    # The records written by _serialize for a DataFrame
+                    # held by a generic Parameter
+                    try:
+                        v = type(getattr(p, pname))(v)
+                    except Exception:
+                        pass
                 try:
                     equal = is_equal(v, getattr(p, pname))
                 except Exception:
@@ -293,13 +315,7 @@ class Location(Syncable):
             if not matches:
                 continue
             owner = e.cls if e.obj is None else e.obj
-            try:
-                val = owner.param[e.name].serialize(e.new)
-            except Exception:
-                val = e.new
-            if not isinstance(val, str):
-                val = json.dumps(val)
-            serialized[matches[0][e.name]] = val
+            serialized[matches[0][e.name]] = _serialize(owner.param[e.name], e.new)
         self._syncing = True
         try:
             self.update_query(**{k: v for k, v in serialized.items() if v is not None})
@@ -362,13 +378,7 @@ class Location(Syncable):
             v = getattr(parameterized, p)
             if v is None:
                 continue
-            try:
-                v = parameterized.param[p].serialize(v)
-            except Exception:
-                pass
-            if not isinstance(v, str):
-                v = json.dumps(v)
-            query[name] = v
+            query[name] = _serialize(parameterized.param[p], v)
         self._update_query(query=query)
 
     def unsync(self, parameterized: param.Parameterized, parameters: list[str] | None = None) -> None:
